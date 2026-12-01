@@ -194,6 +194,7 @@ oninput="setVolume(this.value)">
   <label><input type="checkbox" id="shuffle"> 🔀 Shuffle</label>
   <label><input type="checkbox" id="stopAtEnd"> ⏹ Parar al final</label>
   <label><input type="checkbox" id="loopTrack"> 🔁 Bucle</label>
+  <label title="Desactivado: un archivo aleatorio por carpeta. Activado: reproduce todos los archivos de la carpeta, sin repetir."><input type="checkbox" id="folderCompleteMode"> 📁 Carpeta completa</label>
 </div>
 
 <div id="playlistLegend">
@@ -416,6 +417,17 @@ let currentItemRef=null;
 let nextItemRef=null;
 let selectedItems = new Set();
 let playbackOptions = {shuffle:false, stopAtEnd:false, loopTrack:false};
+// Modo de carpetas: por defecto reproduce un único archivo aleatorio por carpeta.
+// La preferencia se conserva al recargar el panel.
+const FOLDER_COMPLETE_MODE_KEY = "radiophonica_folder_complete_mode";
+let folderCompleteMode = false;
+try{ folderCompleteMode = localStorage.getItem(FOLDER_COMPLETE_MODE_KEY) === "true"; }catch(e){}
+const folderCompleteModeEl = document.getElementById("folderCompleteMode");
+folderCompleteModeEl.checked = folderCompleteMode;
+folderCompleteModeEl.addEventListener("change",()=>{
+  folderCompleteMode = folderCompleteModeEl.checked;
+  try{ localStorage.setItem(FOLDER_COMPLETE_MODE_KEY, String(folderCompleteMode)); }catch(e){}
+});
 
 let previewItemData=null;
 
@@ -867,6 +879,11 @@ async function playItem(i){
         const k=Math.floor(Math.random()*(j+1));
         [it.shuffleList[j],it.shuffleList[k]]=[it.shuffleList[k],it.shuffleList[j]];
       }
+      // El modo se fija al comenzar el turno de esta carpeta. Si se cambia
+      // el botón mientras suena un archivo, el nuevo modo rige desde la
+      // próxima carpeta, sin interrumpir ni alterar la reproducción actual.
+      it.folderCompleteModeAtStart = folderCompleteMode;
+      if(!it.folderCompleteModeAtStart) it.shuffleList=it.shuffleList.slice(0,1);
       it.shuffleIndex=0;
     }
     // No vaciar shuffleList al seleccionar el último archivo. Se conserva
@@ -1185,7 +1202,7 @@ folder.onchange=e=>{
   const folderItem={
     id:makeItemId(),
     type:"folder",
-    name:`📁 ${folderName} (${folderFiles.length} videos · aleatorio)`,
+    name:`📁 ${folderName} (${folderFiles.length} videos)`,
     rootName:folderName,
     handle:null,
     files:folderFiles,
@@ -1193,7 +1210,7 @@ folder.onchange=e=>{
     shuffleIndex:0
   };
   insertItemsAtCurrentPosition([folderItem]);
-  persistenceEl.textContent=`Carpeta “${folderName}” agregada como un solo elemento · ${folderFiles.length} videos de todas sus subcarpetas. Se reproducirán al azar sin repetir hasta terminar.`;
+  persistenceEl.textContent=`Carpeta “${folderName}” agregada como un solo elemento · ${folderFiles.length} videos. El modo de reproducción se controla con “Carpeta completa”.`;
   folder.value="";
 };
 
