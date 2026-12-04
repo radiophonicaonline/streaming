@@ -183,7 +183,7 @@ Volumen
 oninput="setVolume(this.value)">
 
 
-<button onclick="cargarVideos()">Videos</button>
+<button onclick="cargarVideos()">Audio / Video</button>
 <button onclick="cargarCarpeta()">Carpeta</button>
 <button onclick="agregarLocucionHora()">🕒 Locución hora</button>
 <button onclick="agregarLocucionClima('temperature')">🌡️ Locución temperatura</button>
@@ -268,6 +268,31 @@ sin preview
   <option value="xlarge">Extra grande</option>
 </select>
 </label>
+<hr>
+<h3>VISUALIZACIÓN DE AUDIO</h3>
+<label style="display:block;margin:7px 2px">Fondo para archivos de audio
+<select id="audioVisualMode" style="width:100%;padding:7px;background:#222;color:#fff;border:1px solid #444">
+  <option value="none">Sin visualización</option>
+  <option value="custom">Video personalizado</option>
+  <option value="wave">Visualizador musical</option>
+</select>
+</label>
+<div id="audioCustomControls" style="display:none;margin:8px 2px;padding:9px;background:#15191e;border:1px solid #2b333b;border-radius:7px">
+  <input type="file" id="audioVisualFile" accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogv" style="width:100%;font-size:11px;color:#ccc">
+  <div id="audioVisualFileName" style="font-size:10px;color:#999;margin-top:5px">No hay video seleccionado</div>
+</div>
+<div id="audioWaveControls" style="display:none;margin:8px 2px;padding:9px;background:#15191e;border:1px solid #2b333b;border-radius:7px">
+  <label style="display:block;font-size:12px;margin-bottom:7px">Estilo
+    <select id="audioWaveStyle" style="width:100%;padding:7px;background:#222;color:#fff;border:1px solid #444">
+      <option value="bars">Barras ecualizadoras</option>
+      <option value="wave">Onda horizontal</option>
+      <option value="circle">Espectro circular</option>
+    </select>
+  </label>
+  <label style="display:block;font-size:12px">Color <input id="audioWaveColor" type="color" value="#55c9ef" style="margin-left:8px;vertical-align:middle"></label>
+</div>
+<div style="font-size:10px;color:#999;line-height:1.4;margin:5px 2px">Se aplica automáticamente a MP3 y otros archivos de audio. Los videos mantienen su imagen original. El Now Playing se muestra sobre la visualización.</div>
+
 <div style="margin:10px 2px;padding:10px;background:#15191e;border:1px solid #2b333b;border-radius:8px">
 <strong style="display:block;margin-bottom:7px;color:#6cf">Logo personalizado</strong>
 <div style="display:flex;align-items:center;gap:10px">
@@ -377,7 +402,39 @@ function publishNpPanelState(){
 document.getElementById("npDesign").addEventListener("change", publishNpPanelState);
 document.getElementById("npPosition").addEventListener("change", publishNpPanelState);
 document.getElementById("npSize").addEventListener("change", publishNpPanelState);
+
+const AUDIO_VISUAL_KEY="radiophonica_audio_visual_config";
+let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef"};
+try{audioVisualConfig={...audioVisualConfig,...JSON.parse(localStorage.getItem(AUDIO_VISUAL_KEY)||"null")};}catch(e){}
+const audioVisualModeEl=document.getElementById("audioVisualMode");
+const audioCustomControls=document.getElementById("audioCustomControls");
+const audioWaveControls=document.getElementById("audioWaveControls");
+function publishAudioVisualConfig(){
+  audioVisualConfig.mode=audioVisualModeEl.value;
+  audioVisualConfig.style=document.getElementById("audioWaveStyle").value;
+  audioVisualConfig.color=document.getElementById("audioWaveColor").value;
+  try{localStorage.setItem(AUDIO_VISUAL_KEY,JSON.stringify(audioVisualConfig));}catch(e){}
+  audioCustomControls.style.display=audioVisualConfig.mode==="custom"?"block":"none";
+  audioWaveControls.style.display=audioVisualConfig.mode==="wave"?"block":"none";
+  canal.postMessage({type:"setAudioVisualConfig",config:audioVisualConfig});
+}
+audioVisualModeEl.value=audioVisualConfig.mode;
+document.getElementById("audioWaveStyle").value=audioVisualConfig.style;
+document.getElementById("audioWaveColor").value=audioVisualConfig.color;
+audioVisualModeEl.addEventListener("change",publishAudioVisualConfig);
+document.getElementById("audioWaveStyle").addEventListener("change",publishAudioVisualConfig);
+document.getElementById("audioWaveColor").addEventListener("input",publishAudioVisualConfig);
+document.getElementById("audioVisualFile").addEventListener("change",e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  if(!file.type.startsWith("video/")){alert("Selecciona un video compatible.");e.target.value="";return;}
+  audioVisualConfig.mode="custom";audioVisualModeEl.value="custom";
+  document.getElementById("audioVisualFileName").textContent=file.name;
+  publishAudioVisualConfig();
+  // El archivo se envía directamente al reproductor; no se guarda en localStorage.
+  canal.postMessage({type:"setAudioVisualFile",file,name:file.name});
+});
 loadNpPanelState();
+
 function updateNpLogoPreview(){
   const img=document.getElementById("npLogoPreview");
   const remove=document.getElementById("npLogoRemove");
@@ -527,13 +584,15 @@ function insertItemsAtCurrentPosition(newItems){
   lista.scrollTop=scrollTop;
 }
 function isVideoFile(name){ return /\.(mp4|mkv|mov|webm|avi|m4v)$/i.test(name); }
+function isAudioFile(name){ return /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i.test(name); }
+function isMediaFile(name){ return isVideoFile(name)||isAudioFile(name); }
 async function addPickedFileHandles(handles){
   const additions=[];
   for(const handle of handles){
     try{
       const file=await handle.getFile();
-      if(!isVideoFile(file.name)) continue;
-      additions.push({id:makeItemId(),type:"file",name:"🎬 "+file.name,file,handle,rootName:""});
+      if(!isMediaFile(file.name)) continue;
+      additions.push({id:makeItemId(),type:"file",name:(isAudioFile(file.name)?"🎵 ":"🎬 ")+file.name,file,handle,rootName:""});
     }catch(err){ console.warn("No se pudo leer",handle.name,err); }
   }
   insertItemsAtCurrentPosition(additions);
@@ -545,7 +604,7 @@ async function collectDirectoryFiles(directoryHandle, prefix=""){
   for await (const [name,handle] of directoryHandle.entries()) entries.push([name,handle]);
   entries.sort((a,b)=>a[0].localeCompare(b[0],"es"));
   for(const [name,handle] of entries){
-    if(handle.kind==="file" && isVideoFile(name)){
+    if(handle.kind==="file" && isMediaFile(name)){
       out.push({handle,relative:prefix?prefix+"/"+name:name});
     }else if(handle.kind==="directory"){
       out.push(...await collectDirectoryFiles(handle,prefix?prefix+"/"+name:name));
@@ -556,7 +615,7 @@ async function collectDirectoryFiles(directoryHandle, prefix=""){
 async function pickFilesWithHandles(){
   if(window.showOpenFilePicker){
     try{
-      const handles=await window.showOpenFilePicker({multiple:true,types:[{description:"Videos",accept:{"video/*":[".mp4",".mkv",".mov",".webm",".avi",".m4v"]}}]});
+      const handles=await window.showOpenFilePicker({multiple:true,types:[{description:"Audio y video",accept:{"video/*":[".mp4",".mkv",".mov",".webm",".avi",".m4v"],"audio/*":[".mp3",".wav",".ogg",".m4a",".aac",".flac",".opus"]}}]});
       await addPickedFileHandles(handles);
       return;
     }catch(err){ if(err.name!=="AbortError") alert("No se pudieron seleccionar los archivos: "+err.message); return; }
@@ -572,7 +631,7 @@ function pickFolderWithHandles(){
     folder.setAttribute("webkitdirectory", "");
     folder.setAttribute("directory", "");
     folder.setAttribute("multiple", "");
-    folder.setAttribute("accept", "video/*,.mp4,.mkv,.mov,.webm,.avi,.m4v");
+    folder.setAttribute("accept", "video/*,audio/*,.mp4,.mkv,.mov,.webm,.avi,.m4v,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus");
     folder.click();
   }catch(err){
     persistenceEl.textContent="No se pudo abrir el selector de carpetas: "+(err.message||err);
@@ -1156,6 +1215,7 @@ if(e.data && e.data.type==="requestPlaybackOptions"){
 if(e.data && e.data.type==="playerReady"){
   publishAutoplayState();
   publishPlaybackOptions();
+  publishAudioVisualConfig();
 }
 if(e.data && ["nowPlayingState","nowPlayingUpdate"].includes(e.data.type) && e.data.state){
 npPanelState = {...npPanelState, ...e.data.state};
@@ -1168,13 +1228,14 @@ advancePlaylist();
 };
 // Enviar el estado inicial después de registrar el receptor BroadcastChannel.
 publishAutoplayState();
+publishAudioVisualConfig();
 
 function cargarVideos(){ pickFilesWithHandles(); }
 
 // Compatibilidad para navegadores antiguos: esta selección dura solo la sesión.
 files.onchange=e=>{
-  const additions=[...e.target.files].filter(f=>isVideoFile(f.name)).map(f=>({
-    id:makeItemId(),type:"file",name:"🎬 "+f.name,file:f,handle:null
+  const additions=[...e.target.files].filter(f=>isMediaFile(f.name)).map(f=>({
+    id:makeItemId(),type:"file",name:(isAudioFile(f.name)?"🎵 ":"🎬 ")+f.name,file:f,handle:null
   }));
   insertItemsAtCurrentPosition(additions);
   persistenceEl.textContent="Archivos agregados a la playlist de esta sesión. Al actualizar o cerrar el panel, la lista comenzará vacía.";
@@ -1185,10 +1246,10 @@ function cargarCarpeta(){ pickFolderWithHandles(); }
 
 folder.onchange=e=>{
   const picked=[...(e.target.files||[])];
-  const videos=picked.filter(f=>isVideoFile(f.name));
+  const videos=picked.filter(f=>isMediaFile(f.name));
   if(!videos.length){
     persistenceEl.textContent=picked.length
-      ? "La carpeta seleccionada no contiene videos compatibles (MP4, MKV, MOV, WEBM, AVI o M4V)."
+      ? "La carpeta seleccionada no contiene archivos compatibles de audio o video."
       : "No se seleccionó ninguna carpeta.";
     folder.value="";
     return;
@@ -1202,7 +1263,7 @@ folder.onchange=e=>{
   const folderItem={
     id:makeItemId(),
     type:"folder",
-    name:`📁 ${folderName} (${folderFiles.length} videos)`,
+    name:`📁 ${folderName} (${folderFiles.length} archivos)`,
     rootName:folderName,
     handle:null,
     files:folderFiles,
@@ -1210,7 +1271,7 @@ folder.onchange=e=>{
     shuffleIndex:0
   };
   insertItemsAtCurrentPosition([folderItem]);
-  persistenceEl.textContent=`Carpeta “${folderName}” agregada como un solo elemento · ${folderFiles.length} videos. El modo de reproducción se controla con “Carpeta completa”.`;
+  persistenceEl.textContent=`Carpeta “${folderName}” agregada como un solo elemento · ${folderFiles.length} archivos de audio/video. El modo se controla con “Carpeta completa”.`;
   folder.value="";
 };
 

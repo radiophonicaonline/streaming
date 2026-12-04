@@ -48,7 +48,7 @@ html,body{margin:0;background:black;overflow:hidden;}
 #npInfo{min-width:0;flex:1;display:flex;flex-direction:column;gap:5px;}
 #npLabel{color:var(--np-accent);font-size:10px;font-weight:700;letter-spacing:2px;text-transform:uppercase;}
 #npTitle{color:#fff;font-size:clamp(14px,1.6vw,19px);font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 2px rgba(0,0,0,.45);}
-#npSubtitle{display:none;}
+#npSubtitle{display:block;color:#c2d0d8;font-size:var(--np-sub-size,10px);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 #npAccent{width:3px;height:34px;flex:0 0 3px;border-radius:3px;background:linear-gradient(to bottom,#70e0f7,#2685ad);}
 
 /* Positions */
@@ -172,12 +172,25 @@ video{position:absolute;width:100%;height:100%;object-fit:cover;background:black
 #hourEqualizer span:nth-child(4n){animation-duration:.58s}
 @keyframes hourEq{from{height:8px;opacity:.55}to{height:52px;opacity:1}}
 
+/* Visualización para archivos de audio */
+#audioVisual{position:fixed;inset:0;z-index:20;display:none;background:#05090e;overflow:hidden}
+#audioVisual.active{display:block}
+#audioVisualVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#audioWaveCanvas{position:absolute;inset:0;width:100%;height:100%;display:none}
+#audioVisual:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.16),rgba(0,0,0,.42));pointer-events:none}
+#nowPlayingOverlay{z-index:60}
+#main.audio-source{opacity:0;pointer-events:none}
+
 </style>
 </head>
 
 <body>
 
 <video id="main" autoplay></video>
+<div id="audioVisual" aria-hidden="true">
+  <video id="audioVisualVideo" muted loop playsinline></video>
+  <canvas id="audioWaveCanvas"></canvas>
+</div>
 <video id="fx" style="display:none"></video>
 <div id="hourVisual" aria-live="polite">
   <div id="hourEyebrow">HORA ACTUAL</div>
@@ -187,7 +200,7 @@ video{position:absolute;width:100%;height:100%;object-fit:cover;background:black
 </div>
 <div id="nowPlayingOverlay" class="hidden" data-style="professional" data-position="bottom-left" data-size="medium" aria-live="polite">
   <div id="npArtwork" aria-hidden="true">♪</div>
-  <div id="npInfo"><div id="npLabel">NOW PLAYING</div><div id="npTitle">Sin reproducción</div></div>
+  <div id="npInfo"><div id="npLabel">NOW PLAYING</div><div id="npTitle">Sin reproducción</div><div id="npSubtitle"></div></div>
   <div id="npAccent" aria-hidden="true"></div>
 </div>
 
@@ -203,6 +216,63 @@ const hourVisual = document.getElementById("hourVisual");
 const hourDigits = document.getElementById("hourDigits");
 const hourCaption = document.getElementById("hourCaption");
 const hourEqualizer = document.getElementById("hourEqualizer");
+const audioVisual=document.getElementById("audioVisual");
+const audioVisualVideo=document.getElementById("audioVisualVideo");
+const audioWaveCanvas=document.getElementById("audioWaveCanvas");
+const audioWaveCtx=audioWaveCanvas.getContext("2d");
+let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef"};
+let audioVisualObjectUrl="";
+let audioContext=null,audioAnalyser=null,audioSourceNode=null,audioFrame=0;
+let audioVisualActive=false;
+function isAudioName(name){return /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)(?:$|[?#])/i.test(String(name||""));}
+function stopAudioVisual(){
+  audioVisualActive=false;audioVisual.classList.remove("active");main.classList.remove("audio-source");
+  audioVisualVideo.pause();audioVisualVideo.style.display="none";audioWaveCanvas.style.display="none";
+  if(audioFrame)cancelAnimationFrame(audioFrame);audioFrame=0;
+}
+function resizeAudioCanvas(){const dpr=Math.min(2,window.devicePixelRatio||1);audioWaveCanvas.width=Math.max(1,Math.floor(innerWidth*dpr));audioWaveCanvas.height=Math.max(1,Math.floor(innerHeight*dpr));audioWaveCtx.setTransform(dpr,0,0,dpr,0,0);}
+window.addEventListener("resize",resizeAudioCanvas);resizeAudioCanvas();
+function ensureAudioAnalyser(){
+  if(audioAnalyser)return true;
+  try{
+    const stream=main.captureStream?main.captureStream():null;if(!stream||!stream.getAudioTracks().length)return false;
+    audioContext=new (window.AudioContext||window.webkitAudioContext)();
+    audioAnalyser=audioContext.createAnalyser();audioAnalyser.fftSize=1024;audioAnalyser.smoothingTimeConstant=.82;
+    audioSourceNode=audioContext.createMediaStreamSource(stream);audioSourceNode.connect(audioAnalyser);
+    return true;
+  }catch(err){console.warn("No se pudo iniciar el analizador de audio:",err);return false;}
+}
+function drawAudioWave(){
+  if(!audioVisualActive||audioVisualConfig.mode!=="wave")return;
+  const w=innerWidth,h=innerHeight,ctx=audioWaveCtx,color=audioVisualConfig.color||"#55c9ef";
+  ctx.clearRect(0,0,w,h);ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3;ctx.shadowColor=color;ctx.shadowBlur=14;
+  if(ensureAudioAnalyser()){
+    if(audioContext.state==="suspended")audioContext.resume().catch(()=>{});
+    const bins=new Uint8Array(audioAnalyser.frequencyBinCount);audioAnalyser.getByteFrequencyData(bins);
+    if(audioVisualConfig.style==="circle"){
+      const cx=w/2,cy=h/2,r=Math.min(w,h)*.19;ctx.beginPath();
+      for(let i=0;i<bins.length;i+=2){const a=i/bins.length*Math.PI*2-Math.PI/2,rr=r+bins[i]*.42;const x=cx+Math.cos(a)*rr,y=cy+Math.sin(a)*rr;if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.closePath();ctx.stroke();
+    }else if(audioVisualConfig.style==="wave"){
+      ctx.beginPath();for(let x=0;x<w;x+=3){const idx=Math.min(bins.length-1,Math.floor(x/w*bins.length));const y=h/2+(bins[idx]-128)*1.15;if(x===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}ctx.stroke();
+    }else{
+      const count=64,step=w/count,gap=Math.max(2,step*.24);for(let i=0;i<count;i++){const v=bins[Math.floor(i/count*bins.length)]/255;const bh=Math.max(4,v*h*.55);ctx.fillRect(i*step,h/2-bh/2,Math.max(1,step-gap),bh);}
+    }
+  }else{
+    // Animación de respaldo si el navegador no permite capturar el audio.
+    const t=performance.now()/650;for(let i=0;i<48;i++){const v=.12+.2*(.5+.5*Math.sin(t+i*.48));const bh=h*v;ctx.fillRect(i*w/48,h/2-bh/2,Math.max(2,w/90),bh);}
+  }
+  ctx.shadowBlur=0;audioFrame=requestAnimationFrame(drawAudioWave);
+}
+function showAudioVisual(name){
+  stopAudioVisual();if(!isAudioName(name)||audioVisualConfig.mode==="none")return;
+  audioVisualActive=true;audioVisual.classList.add("active");main.classList.add("audio-source");
+  if(audioVisualConfig.mode==="custom"&&audioVisualObjectUrl){audioVisualVideo.src=audioVisualObjectUrl;audioVisualVideo.style.display="block";audioVisualVideo.play().catch(()=>{});}
+  else if(audioVisualConfig.mode==="wave"){audioWaveCanvas.style.display="block";drawAudioWave();}
+  else{audioVisualActive=false;audioVisual.classList.remove("active");main.classList.remove("audio-source");}
+}
+function applyAudioVisualConfig(config){if(!config||typeof config!=="object")return;audioVisualConfig={...audioVisualConfig,...config};if(main.src&&isAudioName(main.dataset.mediaName))showAudioVisual(main.dataset.mediaName);}
+function setAudioVisualFile(file){if(!file)return;if(audioVisualObjectUrl)URL.revokeObjectURL(audioVisualObjectUrl);audioVisualObjectUrl=URL.createObjectURL(file);audioVisualConfig.mode="custom";if(main.src&&isAudioName(main.dataset.mediaName))showAudioVisual(main.dataset.mediaName);}
+try{const savedAudioVisual=JSON.parse(localStorage.getItem("radiophonica_audio_visual_config")||"null");if(savedAudioVisual)audioVisualConfig={...audioVisualConfig,...savedAudioVisual};}catch(e){}
 for(let i=0;i<30;i++){
   const bar=document.createElement("span");
   hourEqualizer.appendChild(bar);
@@ -224,6 +294,8 @@ function applyNpState(){
   nowPlayingOverlay.dataset.position = npState.position || "bottom-left";
   nowPlayingOverlay.dataset.size = npState.size || "medium";
   npTitle.textContent = npState.title || "Sin reproducción";
+  npSubtitle.textContent = npState.subtitle || "";
+  npSubtitle.style.display = npState.subtitle ? "block" : "none";
   const art = document.getElementById("npArtwork");
   if(npState.logoData){ art.innerHTML = ""; const img=document.createElement("img"); img.src=npState.logoData; img.alt="Logo personalizado"; art.appendChild(img); art.classList.add("has-logo"); }
   else { art.textContent="♪"; art.classList.remove("has-logo"); }
@@ -238,7 +310,11 @@ function showNowPlaying(name, kind){
   // El estado compartido actualiza la fuente independiente; la visibilidad
   // integrada se mantiene como control local del reproductor.
   playerNowPlayingVisible = true;
-  updateNpState({title:(name || "Archivo en reproducción").trim(), subtitle:"", visible:true});
+  const clean=String(name || "Archivo en reproducción").replace(/^🎵\s*/,"").replace(/^🎬\s*/,"").trim();
+  const parts=clean.replace(/\.[a-z0-9]{2,5}$/i,"").split(/\s+[-–—]\s+/);
+  const title=parts.length>1?parts.slice(1).join(" - "):clean;
+  const artist=parts.length>1?parts[0]:"";
+  updateNpState({title, subtitle:artist, visible:true});
   canal.postMessage({type:"nowPlayingUpdate", state:npState});
 }
 function toggleNowPlaying(){
@@ -268,6 +344,7 @@ window.addEventListener("storage", e=>{
 });
 
 function showHourVisual(time){
+  stopAudioVisual();
   hourDigits.textContent = time || "--:--";
   hourCaption.textContent = window.currentLocutionCaption || "LOCUCIÓN DE HORA";
   main.style.display = "none";
@@ -282,7 +359,7 @@ function playReplay(url, name){
   if(!url) return;
   currentMediaKind = "replay";
   activeSequence = null;
-  hideHourVisual();
+  hideHourVisual();stopAudioVisual();main.dataset.mediaName=name||"";
   showNowPlaying(name || "REPETICIÓN OBS", "REPRODUCIENDO REPLAY");
   main.playbackRate = 1;
   main.src = url;
@@ -307,10 +384,11 @@ function playUrl(url, name){
   cancelAutomationForManualPlaylist();
   currentMediaKind = "file";
   activeSequence = null;
-  hideHourVisual();
+  hideHourVisual();main.dataset.mediaName=name||"";
   showNowPlaying(name || "Archivo de biblioteca", "REPRODUCIENDO");
   main.playbackRate = 1;
   main.src = url;
+  showAudioVisual(name||url);
   main.load();
   main.play().catch(err=>console.warn("No se pudo reproducir desde la biblioteca:",err));
 }
@@ -318,10 +396,11 @@ function playFile(file, name){
   if(!file) return;
   cancelAutomationForManualPlaylist();
   currentMediaKind = "file";
-  hideHourVisual();
+  hideHourVisual();main.dataset.mediaName=name||file.name||"";
   showNowPlaying(name || file.name || "Archivo en reproducción", "REPRODUCIENDO");
   main.playbackRate = 1;
   main.src = URL.createObjectURL(file);
+  showAudioVisual(name||file.name);
   main.play().catch(err => console.warn("No se pudo iniciar la reproducción:", err));
 }
 async function playHourSequence(){
@@ -407,14 +486,14 @@ function shuffleAutomationFiles(files){
 }
 function playAutomationMedia(url,name,label='AUTOMATIZADOR'){
   const token=++automationMediaToken;
-  currentMediaKind='automation'; activeSequence=null; hideHourVisual();
+  currentMediaKind='automation'; activeSequence=null; hideHourVisual();main.dataset.mediaName=name||"";
   showNowPlaying(name||'Contenido programado',label);
   main.onerror=()=>{
     if(token!==automationMediaToken) return;
     console.warn('No se pudo cargar el archivo programado:',name||url);
     advanceAfterAutomationMediaError(token);
   };
-  main.playbackRate=1; main.src=url; main.load();
+  main.playbackRate=1; main.src=url; showAudioVisual(name||url); main.load();
   main.play().catch(err=>{
     if(token!==automationMediaToken) return;
     console.warn('No se pudo iniciar el archivo programado:',err);
@@ -549,6 +628,7 @@ function pause(){
   reportPlayback(true);
 }
 function stop(){
+  stopAudioVisual();
   activeSequence=null;
   currentAutomationFolder=null;
   automationMediaToken++;
@@ -603,6 +683,8 @@ canal.onmessage=e=>{
     case "togglePlayerNowPlaying": toggleNowPlaying(); break;
     case "setNowPlayingVisibility": break;
     case "setNowPlayingConfig": receiveNpState(d.state); saveNpState(); canal.postMessage({type:"nowPlayingState",state:npState}); break;
+    case "setAudioVisualConfig": applyAudioVisualConfig(d.config); break;
+    case "setAudioVisualFile": setAudioVisualFile(d.file); break;
     case "requestNowPlayingState":
       canal.postMessage({type:"nowPlayingState",state:npState});
       break;
