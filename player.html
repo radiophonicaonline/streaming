@@ -178,7 +178,10 @@ video{position:absolute;width:100%;height:100%;object-fit:cover;background:black
 #audioVisualVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
 #audioWaveCanvas{position:absolute;inset:0;width:100%;height:100%;display:none}
 #audioVisual:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.16),rgba(0,0,0,.42));pointer-events:none}
-#nowPlayingOverlay{z-index:60}
+#manualTransition{position:fixed;inset:0;z-index:80;display:none;background:#000}
+#manualTransition.active{display:block}
+#manualTransition video{width:100%;height:100%;object-fit:cover}
+#nowPlayingOverlay{z-index:90}
 #main.audio-source{opacity:0;pointer-events:none}
 
 </style>
@@ -192,6 +195,7 @@ video{position:absolute;width:100%;height:100%;object-fit:cover;background:black
   <canvas id="audioWaveCanvas"></canvas>
 </div>
 <video id="fx" style="display:none"></video>
+<div id="manualTransition"><video id="manualTransitionVideo" muted playsinline></video></div>
 <div id="hourVisual" aria-live="polite">
   <div id="hourEyebrow">HORA ACTUAL</div>
   <div id="hourDigits">00:00</div>
@@ -224,6 +228,39 @@ let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef"};
 let audioVisualObjectUrl="";
 let audioContext=null,audioAnalyser=null,audioSourceNode=null,audioFrame=0;
 let audioVisualActive=false;
+const manualTransition=document.getElementById("manualTransition");
+const manualTransitionVideo=document.getElementById("manualTransitionVideo");
+let manualTransitionConfig={enabled:false,duration:3};
+let manualTransitionObjectUrl="";
+let manualTransitionTimer=0;
+let pendingManualPlayback=null;
+function stopManualTransition(){
+  if(manualTransitionTimer)clearTimeout(manualTransitionTimer);manualTransitionTimer=0;
+  manualTransition.classList.remove("active");manualTransitionVideo.pause();manualTransitionVideo.removeAttribute("src");
+  pendingManualPlayback=null;
+}
+function startPendingManualPlayback(){
+  const pending=pendingManualPlayback;stopManualTransition();
+  if(!pending)return;
+  playFile(pending.file,pending.name,false);
+}
+function playFileAfterManualTransition(file,name,shouldTransition){
+  if(!shouldTransition||!manualTransitionConfig.enabled||!manualTransitionObjectUrl||!isVideoName(name)){
+    playFile(file,name,false);return;
+  }
+  pendingManualPlayback={file,name};
+  manualTransitionVideo.src=manualTransitionObjectUrl;
+  manualTransition.classList.add("active");
+  manualTransitionVideo.currentTime=0;
+  manualTransitionVideo.play().catch(()=>{});
+  const duration=Math.max(1,Math.min(30,Number(manualTransitionConfig.duration)||3))*1000;
+  manualTransitionTimer=setTimeout(startPendingManualPlayback,duration);
+}
+function isVideoName(name){return /\.(mp4|webm|ogv|ogg|mov|m4v|avi|mkv)(?:$|[?#])/i.test(String(name||""));}
+function applyManualTransitionConfig(config){if(!config||typeof config!=="object")return;manualTransitionConfig={...manualTransitionConfig,...config};}
+function setManualTransitionFile(file){if(!file)return;if(manualTransitionObjectUrl)URL.revokeObjectURL(manualTransitionObjectUrl);manualTransitionObjectUrl=URL.createObjectURL(file);}
+try{const savedTransition=JSON.parse(localStorage.getItem("radiophonica_manual_transition_config")||"null");if(savedTransition)manualTransitionConfig={...manualTransitionConfig,...savedTransition};}catch(e){}
+manualTransitionVideo.addEventListener("ended",()=>{if(pendingManualPlayback)startPendingManualPlayback();});
 function isAudioName(name){return /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)(?:$|[?#])/i.test(String(name||""));}
 function stopAudioVisual(){
   audioVisualActive=false;audioVisual.classList.remove("active");main.classList.remove("audio-source");
@@ -357,6 +394,7 @@ function hideHourVisual(){
 
 function playReplay(url, name){
   if(!url) return;
+  stopManualTransition();
   currentMediaKind = "replay";
   activeSequence = null;
   hideHourVisual();stopAudioVisual();main.dataset.mediaName=name||"";
@@ -381,6 +419,7 @@ function cancelAutomationForManualPlaylist(){
 }
 function playUrl(url, name){
   if(!url) return;
+  stopManualTransition();
   cancelAutomationForManualPlaylist();
   currentMediaKind = "file";
   activeSequence = null;
@@ -392,8 +431,9 @@ function playUrl(url, name){
   main.load();
   main.play().catch(err=>console.warn("No se pudo reproducir desde la biblioteca:",err));
 }
-function playFile(file, name){
+function playFile(file, name, allowTransition=true){
   if(!file) return;
+  if(allowTransition && window.__manualTransitionRequest){window.__manualTransitionRequest=false;playFileAfterManualTransition(file,name,true);return;}
   cancelAutomationForManualPlaylist();
   currentMediaKind = "file";
   hideHourVisual();main.dataset.mediaName=name||file.name||"";
@@ -404,6 +444,7 @@ function playFile(file, name){
   main.play().catch(err => console.warn("No se pudo iniciar la reproducción:", err));
 }
 async function playHourSequence(){
+  stopManualTransition();
   activeSequence = null;
   showNowPlaying("LOCUCIÓN DE HORA", "CONSULTANDO RELOJ");
   try{
@@ -628,6 +669,7 @@ function pause(){
   reportPlayback(true);
 }
 function stop(){
+  stopManualTransition();
   stopAudioVisual();
   activeSequence=null;
   currentAutomationFolder=null;
@@ -673,7 +715,7 @@ setInterval(pollAutomationDue,5000);setTimeout(pollAutomationDue,1800);
 canal.onmessage=e=>{
   const d=e.data || {};
   switch(d.type){
-    case "playFile": playFile(d.file, d.name); break;
+    case "playFile": if(d.manualTransition) playFileAfterManualTransition(d.file,d.name,true); else playFile(d.file,d.name,false); break;
     case "playUrl": playUrl(d.url, d.name); break;
      case "playReplay": playReplay(d.url, d.name); break;
      case "playHour": cancelAutomationForManualPlaylist(); window.currentLocutionCaption="LOCUCIÓN DE HORA"; playHourSequence(); break;
@@ -685,6 +727,8 @@ canal.onmessage=e=>{
     case "setNowPlayingConfig": receiveNpState(d.state); saveNpState(); canal.postMessage({type:"nowPlayingState",state:npState}); break;
     case "setAudioVisualConfig": applyAudioVisualConfig(d.config); break;
     case "setAudioVisualFile": setAudioVisualFile(d.file); break;
+    case "setManualTransitionConfig": applyManualTransitionConfig(d.config); break;
+    case "setManualTransitionFile": setManualTransitionFile(d.file); break;
     case "requestNowPlayingState":
       canal.postMessage({type:"nowPlayingState",state:npState});
       break;

@@ -292,6 +292,17 @@ sin preview
   <label style="display:block;font-size:12px">Color <input id="audioWaveColor" type="color" value="#55c9ef" style="margin-left:8px;vertical-align:middle"></label>
 </div>
 <div style="font-size:10px;color:#999;line-height:1.4;margin:5px 2px">Se aplica automáticamente a MP3 y otros archivos de audio. Los videos mantienen su imagen original. El Now Playing se muestra sobre la visualización.</div>
+<hr>
+<h3>TRANSICIÓN ENTRE VIDEOS</h3>
+<label style="display:flex;align-items:center;gap:8px;margin:8px 2px;font-size:12px"><input type="checkbox" id="transitionEnabled"> Activar transición en cambios manuales</label>
+<div style="margin:8px 2px;padding:9px;background:#15191e;border:1px solid #2b333b;border-radius:7px">
+  <input type="file" id="transitionVideoFile" accept="video/mp4,video/webm,video/ogg,.mp4,.webm,.ogv" style="width:100%;font-size:11px;color:#ccc">
+  <div id="transitionVideoName" style="font-size:10px;color:#999;margin-top:5px">No hay video de transición seleccionado</div>
+  <label style="display:block;font-size:12px;margin-top:9px">Duración de la transición (segundos)
+    <input type="number" id="transitionDuration" min="1" max="30" step="1" value="3" style="width:70px;margin-left:8px;padding:5px;background:#222;color:#fff;border:1px solid #444">
+  </label>
+  <div style="font-size:10px;color:#999;margin-top:7px;line-height:1.4">Solo se reproduce al pulsar Siguiente o al hacer doble clic en otro video. Se reproduce sin audio. No afecta el avance automático ni el automatizador.</div>
+</div>
 
 <div style="margin:10px 2px;padding:10px;background:#15191e;border:1px solid #2b333b;border-radius:8px">
 <strong style="display:block;margin-bottom:7px;color:#6cf">Logo personalizado</strong>
@@ -432,6 +443,28 @@ document.getElementById("audioVisualFile").addEventListener("change",e=>{
   publishAudioVisualConfig();
   // El archivo se envía directamente al reproductor; no se guarda en localStorage.
   canal.postMessage({type:"setAudioVisualFile",file,name:file.name});
+});
+const TRANSITION_KEY="radiophonica_manual_transition_config";
+let transitionConfig={enabled:false,duration:3};
+try{transitionConfig={...transitionConfig,...JSON.parse(localStorage.getItem(TRANSITION_KEY)||"null")};}catch(e){}
+const transitionEnabledEl=document.getElementById("transitionEnabled");
+const transitionDurationEl=document.getElementById("transitionDuration");
+function publishTransitionConfig(){
+  transitionConfig.enabled=transitionEnabledEl.checked;
+  transitionConfig.duration=Math.max(1,Math.min(30,Number(transitionDurationEl.value)||3));
+  transitionDurationEl.value=transitionConfig.duration;
+  try{localStorage.setItem(TRANSITION_KEY,JSON.stringify(transitionConfig));}catch(e){}
+  canal.postMessage({type:"setManualTransitionConfig",config:transitionConfig});
+}
+transitionEnabledEl.checked=!!transitionConfig.enabled;
+transitionDurationEl.value=transitionConfig.duration;
+transitionEnabledEl.addEventListener("change",publishTransitionConfig);
+transitionDurationEl.addEventListener("change",publishTransitionConfig);
+document.getElementById("transitionVideoFile").addEventListener("change",e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  if(!file.type.startsWith("video/")){alert("Selecciona un video compatible.");e.target.value="";return;}
+  document.getElementById("transitionVideoName").textContent=file.name;
+  canal.postMessage({type:"setManualTransitionFile",file,name:file.name});
 });
 loadNpPanelState();
 
@@ -821,7 +854,7 @@ function actualizarLista(){
         clearTimeout(clickTimer);
         clickTimer = null;
         const liveIndex = items.indexOf(it);
-        if(liveIndex >= 0) playItem(liveIndex);
+        if(liveIndex >= 0) playItem(liveIndex,true);
         return;
       }
       clickTimer = setTimeout(()=>{
@@ -900,7 +933,7 @@ function agregarLocucionClima(type){
 
 /* ===================== PLAY ===================== */
 
-async function playItem(i){
+async function playItem(i,manualTransition=false){
   if(items.length===0) return;
   currentIndex=i;
   const it=items[i];
@@ -922,7 +955,7 @@ async function playItem(i){
     }catch(err){ persistenceEl.textContent="No hay acceso a "+it.name+". Pulsa Reconectar acceso a archivos."; reconnectFilesBtn.style.display="inline-block"; return; }
     document.getElementById("nowPlaying").textContent = it.name;
     npPanelState.title = it.file.name; npPanelState.subtitle = "REPRODUCIENDO"; try{localStorage.setItem(NP_STORAGE_KEY,JSON.stringify({...npPanelState,visible:true}));}catch(e){}
-    canal.postMessage({type:"playFile", file:it.file, name:it.file.name});
+    canal.postMessage({type:"playFile", file:it.file, name:it.file.name, manualTransition:!!manualTransition});
   }else{
     if(it.type==="folder" && (!it.files || !it.files.length) && it.handle){
       try{ it.files=await collectDirectoryFiles(it.handle); }catch(e){}
@@ -954,7 +987,7 @@ async function playItem(i){
     if(!f){ persistenceEl.textContent="No se pudo acceder a un video de la carpeta. Reconecta el acceso."; reconnectFilesBtn.style.display="inline-block"; return; }
     document.getElementById("nowPlaying").textContent = f.name;
     npPanelState.title = f.name; npPanelState.subtitle = "REPRODUCIENDO"; try{localStorage.setItem(NP_STORAGE_KEY,JSON.stringify({...npPanelState,visible:true}));}catch(e){}
-    canal.postMessage({type:"playFile", file:f, name:f.name});
+    canal.postMessage({type:"playFile", file:f, name:f.name, manualTransition:!!manualTransition});
   }
   actualizarLista();
 }
@@ -1229,6 +1262,7 @@ advancePlaylist();
 // Enviar el estado inicial después de registrar el receptor BroadcastChannel.
 publishAutoplayState();
 publishAudioVisualConfig();
+publishTransitionConfig();
 
 function cargarVideos(){ pickFilesWithHandles(); }
 
@@ -1285,7 +1319,7 @@ function isFolderPlaylistItem(item){
   return !!item && (item.type === "folder" || item.type === "serverFolder");
 }
 
-function advancePlaylist(forceTopLevel=false){
+function advancePlaylist(forceTopLevel=false,manualTransition=false){
   if(!items.length) return;
 
   // Mantener currentIndex sincronizado con el objeto real, aunque la lista
@@ -1305,7 +1339,7 @@ function advancePlaylist(forceTopLevel=false){
       current.shuffleList=null;
       current.shuffleIndex=0;
     }
-    playItem(targetIndex);
+    playItem(targetIndex,manualTransition);
     return;
   }
   if(nextItemRef) nextItemRef=null;
@@ -1315,7 +1349,7 @@ function advancePlaylist(forceTopLevel=false){
   // permite saltar directamente al próximo elemento principal.
   if(!forceTopLevel && isFolderPlaylistItem(current) && Array.isArray(current.shuffleList)){
     if(Number(current.shuffleIndex || 0) < current.shuffleList.length){
-      playItem(currentIndex);
+      playItem(currentIndex,manualTransition);
       return;
     }
   }
@@ -1334,9 +1368,9 @@ function advancePlaylist(forceTopLevel=false){
     targetIndex=currentIndex<0 ? 0 : currentIndex+1;
     if(targetIndex>=items.length) targetIndex=0;
   }
-  playItem(targetIndex);
+  playItem(targetIndex,manualTransition);
 }
-function playerNext(){ advancePlaylist(true); }
+function playerNext(){ advancePlaylist(true,true); }
 function playerPrevious(){
   if(!items.length) return;
   nextItemRef=null;
