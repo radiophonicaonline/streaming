@@ -236,31 +236,40 @@ let manualTransitionTimer=0;
 let pendingManualPlayback=null;
 function stopManualTransition(){
   if(manualTransitionTimer)clearTimeout(manualTransitionTimer);manualTransitionTimer=0;
-  manualTransition.classList.remove("active");manualTransitionVideo.pause();manualTransitionVideo.removeAttribute("src");
+  manualTransition.classList.remove("active");
+  manualTransitionVideo.pause();
+  manualTransitionVideo.removeAttribute("src");
   pendingManualPlayback=null;
 }
-function startPendingManualPlayback(){
-  const pending=pendingManualPlayback;stopManualTransition();
-  if(!pending)return;
-  playFile(pending.file,pending.name,false);
+function finishManualTransition(){
+  if(manualTransitionTimer)clearTimeout(manualTransitionTimer);manualTransitionTimer=0;
+  manualTransition.classList.remove("active");
+  manualTransitionVideo.pause();
+  manualTransitionVideo.removeAttribute("src");
+  pendingManualPlayback=null;
 }
 function playFileAfterManualTransition(file,name,shouldTransition){
   if(!shouldTransition||!manualTransitionConfig.enabled||!manualTransitionObjectUrl||!isVideoName(name)){
     playFile(file,name,false);return;
   }
-  pendingManualPlayback={file,name};
+
+  // El video nuevo comienza inmediatamente y la transición se muestra encima,
+  // cubriendo el cambio de imagen mientras el nuevo video avanza por debajo.
+  stopManualTransition();
+  playFile(file,name,false);
+
   manualTransitionVideo.src=manualTransitionObjectUrl;
-  manualTransition.classList.add("active");
   manualTransitionVideo.currentTime=0;
+  manualTransition.classList.add("active");
   manualTransitionVideo.play().catch(()=>{});
   const duration=Math.max(1,Math.min(30,Number(manualTransitionConfig.duration)||3))*1000;
-  manualTransitionTimer=setTimeout(startPendingManualPlayback,duration);
+  manualTransitionTimer=setTimeout(finishManualTransition,duration);
 }
 function isVideoName(name){return /\.(mp4|webm|ogv|ogg|mov|m4v|avi|mkv)(?:$|[?#])/i.test(String(name||""));}
 function applyManualTransitionConfig(config){if(!config||typeof config!=="object")return;manualTransitionConfig={...manualTransitionConfig,...config};}
 function setManualTransitionFile(file){if(!file)return;if(manualTransitionObjectUrl)URL.revokeObjectURL(manualTransitionObjectUrl);manualTransitionObjectUrl=URL.createObjectURL(file);}
 try{const savedTransition=JSON.parse(localStorage.getItem("radiophonica_manual_transition_config")||"null");if(savedTransition)manualTransitionConfig={...manualTransitionConfig,...savedTransition};}catch(e){}
-manualTransitionVideo.addEventListener("ended",()=>{if(pendingManualPlayback)startPendingManualPlayback();});
+manualTransitionVideo.addEventListener("ended",finishManualTransition);
 function isAudioName(name){return /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)(?:$|[?#])/i.test(String(name||""));}
 function stopAudioVisual(){
   audioVisualActive=false;audioVisual.classList.remove("active");main.classList.remove("audio-source");
