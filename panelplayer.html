@@ -645,7 +645,7 @@ function insertItemsAtCurrentPosition(newItems){
   actualizarLista();
   lista.scrollTop=scrollTop;
 }
-function isVideoFile(name){ return /\.(mp4|mkv|mov|webm|avi|m4v)$/i.test(name); }
+function isVideoFile(name){ return /\.(mp4|mkv|mov|webm|avi|m4v|ogv)$/i.test(name); }
 function isAudioFile(name){ return /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i.test(name); }
 function isMediaFile(name){ return isVideoFile(name)||isAudioFile(name); }
 async function addPickedFileHandles(handles){
@@ -990,7 +990,7 @@ async function playItem(i,manualTransition=false){
       try{ it.files=await collectDirectoryFiles(it.handle); }catch(e){}
     }
     if(!it.files || !it.files.length){
-      persistenceEl.textContent="La carpeta no tiene videos disponibles o debes reconectar su acceso.";
+      persistenceEl.textContent="La carpeta no tiene archivos de audio o video disponibles, o debes reconectar su acceso.";
       reconnectFilesBtn.style.display=it.handle?"inline-block":"none";
       return;
     }
@@ -1285,7 +1285,8 @@ try{localStorage.setItem(NP_STORAGE_KEY,JSON.stringify(npPanelState));}catch(err
 }
 if(e.data.type==="next"){
 if(items.length===0) return;
-advancePlaylist();
+// El avance automático también aplica la transición configurada al entrar a un video.
+advancePlaylist(false,true);
 }
 };
 // Enviar el estado inicial después de registrar el receptor BroadcastChannel.

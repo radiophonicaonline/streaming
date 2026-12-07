@@ -293,7 +293,7 @@ function playFileAfterManualTransition(file,name,shouldTransition){
   const duration=Math.max(1,Math.min(30,Number(manualTransitionConfig.duration)||3))*1000;
   manualTransitionTimer=setTimeout(finishManualTransition,duration);
 }
-function isVideoName(name){return /\.(mp4|webm|ogv|ogg|mov|m4v|avi|mkv)(?:$|[?#])/i.test(String(name||""));}
+function isVideoName(name){return /\.(mp4|webm|ogv|mov|m4v|avi|mkv)(?:$|[?#])/i.test(String(name||""));}
 function applyManualTransitionConfig(config){if(!config||typeof config!=="object")return;manualTransitionConfig={...manualTransitionConfig,...config};}
 function setManualTransitionFile(file){if(!file)return;if(manualTransitionObjectUrl)URL.revokeObjectURL(manualTransitionObjectUrl);manualTransitionObjectUrl=URL.createObjectURL(file);}
 try{const savedTransition=JSON.parse(localStorage.getItem("radiophonica_manual_transition_config")||"null");if(savedTransition)manualTransitionConfig={...manualTransitionConfig,...savedTransition};}catch(e){}
@@ -359,7 +359,7 @@ function updateAudioVisualBrand(){
   if(logo){const img=document.createElement("img");img.src=logo;img.alt="Logo Radiophonica";brand.appendChild(img);}
   else {const fallback=document.createElement("span");fallback.className="brandFallback";fallback.textContent="♪";brand.appendChild(fallback);}
   const label=document.getElementById("audioVisualVinylLabel");
-  const cover=(audioVisualConfig&&audioVisualConfig.artworkData)||logo;
+  const cover=(npState&&npState.coverUrl)||(audioVisualConfig&&audioVisualConfig.artworkData)||logo;
   label.innerHTML="";
   if(cover){const img=document.createElement("img");img.src=cover;img.alt="Carátula del disco";label.appendChild(img);}
   else label.textContent="R";
@@ -374,13 +374,16 @@ function showAudioVisual(name){
   audioVisualActive=true;audioVisual.classList.add("active");audioVisual.dataset.mode=audioVisualConfig.mode;audioVisual.dataset.background=audioVisualConfig.background||"aurora";main.classList.add("audio-source");
   updateAudioVisualTrack(name);updateAudioVisualBrand();
   if(audioVisualConfig.mode==="custom"&&audioVisualObjectUrl){audioVisualVideo.src=audioVisualObjectUrl;audioVisualVideo.style.display="block";audioVisualVideo.play().catch(()=>{});}
-  else if(audioVisualConfig.mode==="wave"){
+  else if(audioVisualConfig.mode==="wave"||audioVisualConfig.mode==="custom"){
+    // Si OBS/player se reinicia, el objectURL del video personalizado ya no existe.
+    // Mantener una visualización funcional en vez de dejar la pantalla negra.
     audioVisual.dataset.style=audioVisualConfig.style||"bars";audioWaveCanvas.style.display="block";
     requestAnimationFrame(()=>{ensureAudioAnalyser();drawAudioWave();});
   }else{audioVisualActive=false;audioVisual.classList.remove("active");main.classList.remove("audio-source");}
 }
-main.addEventListener("loadedmetadata",()=>{if(audioVisualActive&&audioVisualConfig.mode==="wave")ensureAudioAnalyser();});
-main.addEventListener("playing",()=>{if(audioVisualActive&&audioVisualConfig.mode==="wave")ensureAudioAnalyser();});
+main.addEventListener("loadedmetadata",()=>{if(audioVisualActive)ensureAudioAnalyser();});
+main.addEventListener("canplay",()=>{if(audioVisualActive)ensureAudioAnalyser();});
+main.addEventListener("playing",()=>{if(audioVisualActive)ensureAudioAnalyser();});
 function applyAudioVisualConfig(config){if(!config||typeof config!=="object")return;audioVisualConfig={...audioVisualConfig,...config};updateAudioVisualBrand();if(main.src&&isAudioName(main.dataset.mediaName))showAudioVisual(main.dataset.mediaName);}
 function setAudioVisualFile(file){if(!file)return;if(audioVisualObjectUrl)URL.revokeObjectURL(audioVisualObjectUrl);audioVisualObjectUrl=URL.createObjectURL(file);audioVisualConfig.mode="custom";if(main.src&&isAudioName(main.dataset.mediaName))showAudioVisual(main.dataset.mediaName);}
 try{const savedAudioVisual=JSON.parse(localStorage.getItem("radiophonica_audio_visual_config")||"null");if(savedAudioVisual)audioVisualConfig={...audioVisualConfig,...savedAudioVisual};}catch(e){}
@@ -394,7 +397,7 @@ let playbackOptions = {shuffle:false, stopAtEnd:false, loopTrack:false};
 let currentMediaKind = "file";
 let lastPlaybackReport = 0;
 let activeSequence = null;
-let npState = {title:"", subtitle:"", visible:false, style:"professional", position:"bottom-left", size:"medium", logoData:""};
+let npState = {title:"", subtitle:"", visible:false, style:"professional", position:"bottom-left", size:"medium", logoData:"", coverUrl:""};
 let playerNowPlayingVisible = false;
 
 function saveNpState(){
@@ -413,7 +416,8 @@ function applyNpState(){
   npSubtitle.textContent = npState.subtitle || "";
   npSubtitle.style.display = npState.subtitle ? "block" : "none";
   const art = document.getElementById("npArtwork");
-  if(npState.logoData){ art.innerHTML = ""; const img=document.createElement("img"); img.src=npState.logoData; img.alt="Logo personalizado"; art.appendChild(img); art.classList.add("has-logo"); }
+  const artwork=npState.coverUrl||npState.logoData;
+  if(artwork){ art.innerHTML = ""; const img=document.createElement("img"); img.src=artwork; img.alt=npState.coverUrl?"Carátula del tema":"Logo personalizado"; art.appendChild(img); art.classList.add("has-logo"); }
   else { art.textContent="♪"; art.classList.remove("has-logo"); }
   nowPlayingOverlay.classList.toggle("hidden", !playerNowPlayingVisible);
 }
@@ -428,10 +432,29 @@ function parseTrackName(name){
   // Convención de playlist: "Artista o grupo - Canción".
   return parts.length>1?{artist:parts[0],title:parts.slice(1).join(" - ")}:{artist:"",title:clean};
 }
+let coverLookupToken=0;
+async function lookupTrackCover(track){
+  const token=++coverLookupToken;
+  const artist=String(track.artist||"").trim(), title=String(track.title||"").trim();
+  if(!artist||!title){updateNpState({coverUrl:""});canal.postMessage({type:"nowPlayingUpdate",state:npState});return;}
+  try{
+    const q=new URLSearchParams({artist,title});
+    const response=await fetch("http://127.0.0.1:3030/api/covers/search?"+q.toString(),{cache:"no-store"});
+    if(!response.ok)throw new Error("cover lookup failed");
+    const data=await response.json();
+    if(token!==coverLookupToken)return;
+    const serverCoverUrl=data.coverUrl||"";
+    const coverUrl=serverCoverUrl?("http://127.0.0.1:3030"+serverCoverUrl):"";
+    updateNpState({coverUrl});
+    canal.postMessage({type:"nowPlayingUpdate",state:npState});
+    fetch("http://127.0.0.1:3030/api/covers/current",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:track.title,artist:track.artist,coverUrl:serverCoverUrl})}).catch(()=>{});
+  }catch(err){if(token===coverLookupToken){updateNpState({coverUrl:""});canal.postMessage({type:"nowPlayingUpdate",state:npState});fetch("http://127.0.0.1:3030/api/covers/current",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({title:track.title,artist:track.artist,coverUrl:""})}).catch(()=>{});}}
+}
 function showNowPlaying(name, kind){
   playerNowPlayingVisible = true;
   const track=parseTrackName(name);
-  updateNpState({title:track.title, subtitle:track.artist || String(kind||""), visible:true});
+  updateNpState({title:track.title, subtitle:track.artist || String(kind||""), visible:true, coverUrl:""});
+  if(isAudioName(name))lookupTrackCover(track);
   canal.postMessage({type:"nowPlayingUpdate", state:npState});
   updateAudioVisualTrack(name);
 }
@@ -448,7 +471,8 @@ function receiveNpState(state){
     style:typeof state.style==="string"?state.style:npState.style,
     position:typeof state.position==="string"?state.position:npState.position,
     size:typeof state.size==="string"?state.size:npState.size,
-    logoData:typeof state.logoData==="string"?state.logoData:npState.logoData
+    logoData:typeof state.logoData==="string"?state.logoData:npState.logoData,
+    coverUrl:typeof state.coverUrl==="string"?state.coverUrl:npState.coverUrl
   });
 }
 try {
