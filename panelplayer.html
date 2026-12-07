@@ -289,9 +289,23 @@ sin preview
       <option value="circle">Espectro circular</option>
       <option value="ring">Anillo espectral</option>
       <option value="particles">Partículas musicales</option>
+      <option value="vinyl">Disco de vinilo girando</option>
     </select>
   </label>
-  <label style="display:block;font-size:12px">Color principal <input id="audioWaveColor" type="color" value="#55c9ef" style="margin-left:8px;vertical-align:middle"></label>
+  <label style="display:block;font-size:12px;margin-top:8px">Fondo animado
+    <select id="audioVisualBackground" style="width:100%;padding:7px;background:#222;color:#fff;border:1px solid #444">
+      <option value="aurora">Aurora azul y violeta</option>
+      <option value="nebula">Nebulosa espacial</option>
+      <option value="waves">Ondas en movimiento</option>
+      <option value="embers">Atmósfera cálida</option>
+    </select>
+  </label>
+  <label style="display:block;font-size:12px;margin-top:8px">Color principal <input id="audioWaveColor" type="color" value="#55c9ef" style="margin-left:8px;vertical-align:middle"></label>
+  <label style="display:block;font-size:12px;margin-top:10px">Carátula del disco (opcional)
+    <input type="file" id="audioVisualArtwork" accept="image/png,image/jpeg,image/webp" style="width:100%;font-size:11px;color:#ccc;margin-top:5px">
+  </label>
+  <div id="audioVisualArtworkName" style="font-size:10px;color:#9eabb5;margin-top:4px">Sin carátula: se utilizará el logo de Radiophonica</div>
+  <button type="button" id="audioVisualArtworkRemove" style="margin-top:7px">Quitar carátula y usar logo</button>
   <div style="font-size:10px;color:#9eabb5;line-height:1.45;margin-top:8px">Cuando no haya carátula, Radiophonica Visual mostrará el logo configurado en NOW PLAYING sobre un fondo animado. El visualizador musical se mantiene activo al cambiar de canción.</div>
 </div>
 <div style="font-size:10px;color:#999;line-height:1.4;margin:5px 2px">Se aplica automáticamente a MP3 y otros archivos de audio. Los videos mantienen su imagen original. El Now Playing se muestra sobre la visualización.</div>
@@ -418,7 +432,7 @@ document.getElementById("npPosition").addEventListener("change", publishNpPanelS
 document.getElementById("npSize").addEventListener("change", publishNpPanelState);
 
 const AUDIO_VISUAL_KEY="radiophonica_audio_visual_config";
-let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef"};
+let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef",background:"aurora",artworkData:""};
 try{audioVisualConfig={...audioVisualConfig,...JSON.parse(localStorage.getItem(AUDIO_VISUAL_KEY)||"null")};}catch(e){}
 const audioVisualModeEl=document.getElementById("audioVisualMode");
 const audioCustomControls=document.getElementById("audioCustomControls");
@@ -427,6 +441,7 @@ function publishAudioVisualConfig(){
   audioVisualConfig.mode=audioVisualModeEl.value;
   audioVisualConfig.style=document.getElementById("audioWaveStyle").value;
   audioVisualConfig.color=document.getElementById("audioWaveColor").value;
+  audioVisualConfig.background=document.getElementById("audioVisualBackground").value;
   try{localStorage.setItem(AUDIO_VISUAL_KEY,JSON.stringify(audioVisualConfig));}catch(e){}
   audioCustomControls.style.display=audioVisualConfig.mode==="custom"?"block":"none";
   audioWaveControls.style.display=audioVisualConfig.mode==="wave"?"block":"none";
@@ -435,9 +450,20 @@ function publishAudioVisualConfig(){
 audioVisualModeEl.value=audioVisualConfig.mode;
 document.getElementById("audioWaveStyle").value=audioVisualConfig.style;
 document.getElementById("audioWaveColor").value=audioVisualConfig.color;
+document.getElementById("audioVisualBackground").value=audioVisualConfig.background||"aurora";
+document.getElementById("audioVisualArtworkName").textContent=audioVisualConfig.artworkData?"Carátula personalizada guardada":"Sin carátula: se utilizará el logo de Radiophonica";
 audioVisualModeEl.addEventListener("change",publishAudioVisualConfig);
 document.getElementById("audioWaveStyle").addEventListener("change",publishAudioVisualConfig);
 document.getElementById("audioWaveColor").addEventListener("input",publishAudioVisualConfig);
+document.getElementById("audioVisualBackground").addEventListener("change",publishAudioVisualConfig);
+document.getElementById("audioVisualArtwork").addEventListener("change",e=>{
+  const file=e.target.files&&e.target.files[0];if(!file)return;
+  if(!file.type.startsWith("image/")){alert("Selecciona una imagen compatible.");e.target.value="";return;}
+  const reader=new FileReader();reader.onload=()=>{audioVisualConfig.artworkData=String(reader.result||"");document.getElementById("audioVisualArtworkName").textContent=file.name;publishAudioVisualConfig();};reader.readAsDataURL(file);
+});
+document.getElementById("audioVisualArtworkRemove").addEventListener("click",()=>{
+  audioVisualConfig.artworkData="";document.getElementById("audioVisualArtwork").value="";document.getElementById("audioVisualArtworkName").textContent="Sin carátula: se utilizará el logo de Radiophonica";publishAudioVisualConfig();
+});
 document.getElementById("audioVisualFile").addEventListener("change",e=>{
   const file=e.target.files&&e.target.files[0];if(!file)return;
   if(!file.type.startsWith("video/")){alert("Selecciona un video compatible.");e.target.value="";return;}
