@@ -549,6 +549,11 @@ folderCompleteModeEl.addEventListener("change",()=>{
 });
 
 let previewItemData=null;
+let previewObjectUrl="";
+function setPreviewSource(src, ownedUrl=""){
+  const previous=previewObjectUrl;previewObjectUrl=ownedUrl||"";previewVideo.src=src;
+  if(previous&&previous!==previewObjectUrl)URL.revokeObjectURL(previous);
+}
 
 /* 🆕 LISTA AUXILIAR */
 let previewList=[];
@@ -1035,7 +1040,7 @@ if(it.type==="file"){
 
 try{ if(!it.file && it.handle) it.file=await it.handle.getFile(); }catch(e){}
 if(!it.file){ persistenceEl.textContent="Vuelve a conectar el acceso a archivos para usar el Preview."; reconnectFilesBtn.style.display="inline-block"; return; }
-previewVideo.src=URL.createObjectURL(it.file);
+const previewUrl=URL.createObjectURL(it.file);setPreviewSource(previewUrl,previewUrl);
 
 previewItemData={
 file:it.file,
@@ -1046,7 +1051,7 @@ name:it.file.name
 if(it.type==="folder" && (!it.files || !it.files.length) && it.handle) it.files=await collectDirectoryFiles(it.handle);
 const selected=it.files[Math.floor(Math.random()*it.files.length)];
 const f=selected.file || (selected.handle ? await selected.handle.getFile() : selected);
-previewVideo.src=URL.createObjectURL(f);
+const previewUrl=URL.createObjectURL(f);setPreviewSource(previewUrl,previewUrl);
 previewItemData={file:f,name:f.name};
 }
 
@@ -1071,7 +1076,7 @@ span.textContent=it.name;
 
 span.onclick=()=>{
 
-previewVideo.src=URL.createObjectURL(it.file);
+const previewUrl=URL.createObjectURL(it.file);setPreviewSource(previewUrl,previewUrl);
 previewVideo.play();
 
 previewItemData=it;
@@ -1178,7 +1183,7 @@ async function cargarReplays(){
       previewBtn.textContent = "▶ Preview";
       previewBtn.title = "Reproducir en Preview";
       previewBtn.addEventListener("click", ()=>{
-        previewVideo.src = replay.url;
+        setPreviewSource(replay.url);
         previewItemData = {
           url: replay.url,
           name: replay.name
@@ -1263,7 +1268,8 @@ setInterval(cargarReplays, 5000);
 
 function stopPreview(){
 previewVideo.pause();
-previewVideo.src="";
+previewVideo.removeAttribute("src");previewVideo.load();
+if(previewObjectUrl){URL.revokeObjectURL(previewObjectUrl);previewObjectUrl="";}
 }
 
 canal.onmessage=e=>{

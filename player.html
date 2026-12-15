@@ -254,7 +254,8 @@ const audioWaveCanvas=document.getElementById("audioWaveCanvas");
 const audioWaveCtx=audioWaveCanvas.getContext("2d");
 let audioVisualConfig={mode:"none",style:"bars",color:"#55c9ef",background:"aurora",artworkData:""};
 let audioVisualObjectUrl="";
-let audioContext=null,audioAnalyser=null,audioSourceNode=null,audioCaptureStream=null,audioTrackId="",audioFrame=0;
+let audioContext=null,audioAnalyser=null,audioSourceNode=null,audioCaptureStream=null,audioElementCaptureStream=null,audioTrackId="",audioFrame=0;
+let mainObjectUrl="", fxObjectUrl="";
 let audioVisualActive=false;
 const manualTransition=document.getElementById("manualTransition");
 const manualTransitionVideo=document.getElementById("manualTransitionVideo");
@@ -309,7 +310,9 @@ window.addEventListener("resize",resizeAudioCanvas);resizeAudioCanvas();
 function ensureAudioAnalyser(){
   try{
     if(!main.captureStream)return false;
-    const stream=main.captureStream();
+    // captureStream se crea una sola vez por elemento de video; no en cada frame.
+    if(!audioElementCaptureStream)audioElementCaptureStream=main.captureStream();
+    const stream=audioElementCaptureStream;
     const tracks=stream.getAudioTracks().filter(t=>t.readyState==="live");
     if(!tracks.length)return false;
     const track=tracks[0];
@@ -333,7 +336,7 @@ function drawAudioWave(){
   if(!audioVisualActive||audioVisualConfig.mode!=="wave")return;
   const w=innerWidth,h=innerHeight,ctx=audioWaveCtx,color=audioVisualConfig.color||"#55c9ef";
   ctx.clearRect(0,0,w,h);ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3;ctx.shadowColor=color;ctx.shadowBlur=14;
-  const ready=ensureAudioAnalyser();
+  const ready=!!audioAnalyser&&!!audioSourceNode&&audioContext&&audioContext.state!=="closed";
   const bins=new Uint8Array(ready?audioAnalyser.frequencyBinCount:128);
   if(ready)audioAnalyser.getByteFrequencyData(bins);
   else {const t=performance.now()/500;for(let i=0;i<bins.length;i++)bins[i]=Math.round(28+35*(.5+.5*Math.sin(t+i*.35)));}
@@ -505,7 +508,7 @@ function playReplay(url, name){
   hideHourVisual();stopAudioVisual();main.dataset.mediaName=name||"";
   showNowPlaying(name || "REPETICIÓN OBS", "REPRODUCIENDO REPLAY");
   main.playbackRate = 1;
-  main.src = url;
+  setMainSource(url);
   main.load();
   main.play().catch(err=>{
     console.warn("No se pudo reproducir el replay:", err);
@@ -522,6 +525,12 @@ function cancelAutomationForManualPlaylist(){
   automationMediaToken++;
   main.onerror=null;
 }
+function setMainSource(src, objectUrl=""){
+  const previous=mainObjectUrl;
+  mainObjectUrl=objectUrl||"";
+  main.src=src;
+  if(previous && previous!==mainObjectUrl)URL.revokeObjectURL(previous);
+}
 function playUrl(url, name){
   if(!url) return;
   stopManualTransition();
@@ -531,7 +540,7 @@ function playUrl(url, name){
   hideHourVisual();main.dataset.mediaName=name||"";
   showNowPlaying(name || "Archivo de biblioteca", "REPRODUCIENDO");
   main.playbackRate = 1;
-  main.src = url;
+  setMainSource(url);
   showAudioVisual(name||url);
   main.load();
   main.play().catch(err=>console.warn("No se pudo reproducir desde la biblioteca:",err));
@@ -544,7 +553,8 @@ function playFile(file, name, allowTransition=true){
   hideHourVisual();main.dataset.mediaName=name||file.name||"";
   showNowPlaying(name || file.name || "Archivo en reproducción", "REPRODUCIENDO");
   main.playbackRate = 1;
-  main.src = URL.createObjectURL(file);
+  const objectUrl=URL.createObjectURL(file);
+  setMainSource(objectUrl,objectUrl);
   showAudioVisual(name||file.name);
   main.play().catch(err => console.warn("No se pudo iniciar la reproducción:", err));
 }
@@ -603,7 +613,7 @@ function playSequencePart(){
   if(!activeSequence) return;
   const part = activeSequence.files[activeSequence.index];
   if(!part) return;
-  main.src = part.url;
+  setMainSource(part.url);
   main.play().catch(err=>{
     console.error("No se pudo reproducir parte de la locución:", err);
     activeSequence = null;
@@ -614,10 +624,12 @@ function playSequencePart(){
 function playFX(file, name){
   if(!file) return;
   showNowPlaying(name ? "FX · " + name : (file.name || "FX"), "EFECTO DE SONIDO");
-  fx.src = URL.createObjectURL(file);
+  if(fxObjectUrl)URL.revokeObjectURL(fxObjectUrl);
+  fxObjectUrl=URL.createObjectURL(file);
+  fx.src = fxObjectUrl;
   fx.style.display="block";
   fx.volume = main.volume;
-  fx.onended=()=>{ fx.style.display="none"; };
+  fx.onended=()=>{ fx.pause();fx.removeAttribute("src");fx.load();fx.style.display="none";if(fxObjectUrl){URL.revokeObjectURL(fxObjectUrl);fxObjectUrl="";} };
   fx.play().catch(err => console.warn("No se pudo reproducir el FX:", err));
 }
 let automationBlocks = [];
@@ -639,7 +651,7 @@ function playAutomationMedia(url,name,label='AUTOMATIZADOR'){
     console.warn('No se pudo cargar el archivo programado:',name||url);
     advanceAfterAutomationMediaError(token);
   };
-  main.playbackRate=1; main.src=url; showAudioVisual(name||url); main.load();
+  main.playbackRate=1; setMainSource(url); showAudioVisual(name||url); main.load();
   main.play().catch(err=>{
     if(token!==automationMediaToken) return;
     console.warn('No se pudo iniciar el archivo programado:',err);
@@ -784,6 +796,7 @@ function stop(){
   main.pause();
   main.playbackRate=1;
   main.currentTime=0;
+  if(mainObjectUrl){URL.revokeObjectURL(mainObjectUrl);mainObjectUrl="";main.removeAttribute("src");main.load();}
   reportPlayback(true);
 }
 
